@@ -3,12 +3,24 @@
 from datetime import datetime, timedelta
 from decimal import Decimal
 
-from .common import integer, num, obj, stamp, text
+from .common import digest, integer, num, obj, stamp, text
 from .runtime import Runtime
 
 
 def moment(value):
     return datetime.fromisoformat(stamp(value).replace("Z", "+00:00"))
+
+
+def child_identity(parent, index):
+    """Preserve readable IDs, hashing only when appending would exceed the contract."""
+    text(parent)
+    integer(index, 0, 499)
+    readable = f"{parent}:{index}"
+    return (
+        readable
+        if len(readable) <= 256
+        else "child-sha256:" + digest({"parent": parent, "index": index})
+    )
 
 
 class Execution(Runtime):
@@ -71,7 +83,11 @@ class Execution(Runtime):
                 "interval_ms": interval,
                 "cancelled": False,
             }
-            return {"parent_id": identity, "route": "simulation"}
+            return {
+                "parent_id": identity,
+                "route": "simulation",
+                "first_child_id": child_identity(identity, 0),
+            }
         if action == "dispatch":
             obj(c, ["action", "id", "parent_id", "quote", "risk"], ["expected_revision"])
             parent = state["parents"][c["parent_id"]]
@@ -90,7 +106,7 @@ class Execution(Runtime):
                 or moment(self.now()) < due
             ):
                 raise ValueError("Due schedule and fresh uncrossed quote required")
-            child = f"{c['parent_id']}:{index}"
+            child = child_identity(c["parent_id"], index)
             quantity = parent["quantity"] // parent["slices"] + (
                 1 if index < parent["quantity"] % parent["slices"] else 0
             )
